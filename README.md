@@ -2,7 +2,7 @@
 
 MSF 8615 Derivatives, Villanova University · Team: [names]
 
-**Live app:** [Group 3 tracker](https://kkwdxpfvmypwdkg8v4burc.streamlit.app/)
+**Live app:** [Group 3 tracker](https://nfmqw3igrs2hpkambghq9x.streamlit.app/)
 
 > **Using this template.** On this page, click **Use this template → Create a new repository**
 > (one per team), then invite your teammates. Work in that new repository, not here: a Codespace
