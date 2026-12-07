@@ -144,3 +144,39 @@ def test_cash_flows_by_another_method(yes, no, contracts, fee_yes, fee_no):
     for row in order.outcomes(True):
         assert F(row.payout) == expected[(row.a, row.b)]
         assert F(row.profit) == expected[(row.a, row.b)] - cost
+
+
+# Contract definitions: YES on A pays $1 per contract only when A resolves YES, and NO on B pays
+# $1 per contract only when B resolves NO. Checked leg by leg, not just the total payout.
+def test_each_leg_pays_by_its_own_contract():
+    rows = trade(12.5, 87, 100, .77, .80).outcomes(True)
+    assert [(r.a, r.b) for r in rows] == [('YES', 'YES'), ('NO', 'NO'), ('YES', 'NO'), ('NO', 'YES')]
+    assert [(r.yes_cash, r.no_cash) for r in rows] == [(100, 0), (0, 100), (100, 100), (0, 0)]
+
+
+# Deck slide 11 (Worked Example 3): legs at 59c on Kalshi (7%) and 36.5c on Polymarket (4%) cost
+# $95.50 with fees $1.70 + $0.93 = $2.63; by hand the matched profit is 100 - 95.50 - 2.63 = 1.87.
+# Swapping the two rates gives different fees ($0.97 + $1.63), so the legs cannot be confused.
+def test_unequal_fee_rates_slide_11():
+    order = rule_trade(59, 36.5, 100, .07, .04)
+    assert (order.purchase, order.fees) == (D('95.50'), D('2.63'))
+    assert order.outcomes(False)[0].profit == D('1.87')
+    assert rule_trade(59, 36.5, 100, .04, .07).fees == D('2.60')
+
+
+# Hand calculation with unequal rates (critic review 2): at 38.35c the 4% NO fee is
+# 0.04 x 100 x 0.3835 x 0.6165 = 0.9457 -> $0.95, so 59 + 38.35 + 1.70 + 0.95 = $100.00 exactly;
+# at 38.36c the fee is still $0.95 and the cost is $100.01.
+def test_rule_break_even_unequal_rates():
+    assert break_even_no_ask_rule(59, 100, .07, .04) == D('38.35')
+    assert rule_trade(59, 38.35, 100, .07, .04).outcomes(False)[0].profit == 0
+    assert rule_trade(59, 38.36, 100, .07, .04).outcomes(False)[0].profit == D('-0.01')
+
+
+# Hand calculation for one contract (critic review 2): at 15c YES and 83c NO each fee rounds up to
+# one cent, so 1 - 0.15 - 0.83 - 0.01 - 0.01 = 0; at 82.01c the NO fee is 0.07 x 0.8201 x 0.1799
+# = 0.0103 -> $0.02 and the pair loses. Small orders can break even again above the threshold.
+def test_small_order_break_even():
+    assert break_even_no_ask_rule(15, 1, .07, .07) == D('82.00')
+    assert rule_trade(15, 82.01, 1, .07, .07).outcomes(False)[0].profit < 0
+    assert rule_trade(15, 83, 1, .07, .07).outcomes(False)[0].profit == 0
