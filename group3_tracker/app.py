@@ -18,8 +18,14 @@ def usd(value):
 
 
 def shown(value):
-    # Use the number exactly as the sidebar displays it (two decimals), not a longer typed value.
-    return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    # Use the number exactly as the sidebar displays it. The browser rounds the stored binary value
+    # to two decimals, so round that exact value (Decimal(value), not its text) the same way.
+    return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def md(text):
+    # Escape dollar signs in text that Streamlit renders as Markdown, so amounts are not read as math.
+    return text.replace("$", "\\$")
 
 
 RULE = "Fee rule: rate × contracts × P × (1 − P)"
@@ -39,7 +45,7 @@ with st.sidebar:
     if fee_mode == RULE:
         ra = st.number_input("Fee rate on YES order (%)", 0.0, 100.0, 7.0, 0.5, format="%.2f", key="yes_rate")
         rb = st.number_input("Fee rate on NO order (%)", 0.0, 100.0, 7.0, 0.5, format="%.2f", key="no_rate")
-        st.caption("Each order's fee = rate × contracts × P × (1 − P), with P the price in dollars, rounded up to the cent (deck slides 7–8). Kalshi taker: 7%. Polymarket politics: 4%. Fees are recomputed whenever a price or the quantity changes.")
+        st.caption("Each order's fee = rate × contracts × P × (1 − P), with P the price in dollars, rounded up to the cent (deck slides 7–8). Kalshi taker: 7%. Polymarket uses the same form with its own rates by market type (the deck used 4%; see the README). Fees are recomputed whenever a price or the quantity changes.")
     else:
         fa = st.number_input("Total fee on YES order (USD)", 0.0, 1000000.0, 0.77, 0.01, key="yes_fee")
         fb = st.number_input("Total fee on NO order (USD)", 0.0, 1000000.0, 0.80, 0.01, key="no_fee")
@@ -62,13 +68,17 @@ cols = st.columns(3)
 cols[0].metric("YES on A · implied chance", f"{order.yes_price:.2%}")
 cols[1].metric("NO on B · implied chance", f"{order.no_price:.2%}")
 cols[2].metric("Lowest net outcome", usd(worst))
-st.caption("Ask-based estimates assume a one-dollar winning payout. Separate contracts may use different definitions of the event.")
+st.caption("Each figure is the ask read as the price of a one-dollar claim: the chance that A resolves YES, and the chance that B resolves NO. Asks include the spread, and prices are risk-neutral, so these are rough market readings, not forecasts. Separate contracts may use different definitions of the event.")
 st.subheader("What the pair costs")
 cols = st.columns(3)
 for col, label, val in zip(cols, ["At asking prices", "Order fees", "Total paid"], [order.purchase, order.fees, order.cost]):
     col.metric(label, usd(val))
-fee_source = f"fee rule at {ra:.2%} and {rb:.2%}" if fee_mode == RULE else "entered by you"
+fee_source = f"fee rule at {ra:.2%} and {rb:.2%}" if fee_mode == RULE else "entered"
 st.text(f"Fees: YES order {usd(fa)} + NO order {usd(fb)} ({fee_source}).")
+if fee_mode == MANUAL:
+    rule_yes, rule_no = order_fee(q, a, Decimal("0.07")), order_fee(q, b, Decimal("0.07"))
+    if (fa, fb) != (rule_yes, rule_no):
+        st.warning(md(f"These entered fees differ from the deck's 7% fee rule for these prices and this size (YES {usd(rule_yes)} + NO {usd(rule_no)}). The results below use the entered fees."))
 if order.gross_gap >= 0:
     st.text(f"Maximum total fees to break even when one leg pays: {usd(order.gross_gap)}.")
 else:
@@ -92,9 +102,14 @@ with st.expander("What NO ask would break even?"):
         if limit is None:
             st.write("Even a free NO contract cannot offset the YES purchase and fees when exactly one leg pays.")
         else:
-            st.write(f"With the YES ask held fixed and both fees recomputed by the fee rule at each price, the matched pair loses no money at any NO ask up to {limit:.2f}¢ (checked in 0.01¢ steps); one step higher, it loses money.")
-        if fixed >= 0:
-            st.caption(f"Holding the current fees fixed instead gives {fixed:.2f}¢. The two differ because the rule's NO fee grows as the NO price moves toward 50¢.")
+            tail = "" if limit >= 100 else "; one step higher, it loses money"
+            st.write(f"With the YES ask held fixed and both fees recomputed by the fee rule at each price, the matched pair loses no money at any NO ask up to {limit:.2f}¢ (checked in 0.01¢ steps){tail}.")
+            if b > limit and order.outcomes(False)[0].profit >= 0:
+                st.caption("Your NO ask is above this threshold yet loses nothing: with small orders, rounding each fee up to the cent makes profit jump around near the threshold.")
+            if fixed >= 0 and f"{fixed:.2f}" == f"{limit:.2f}":
+                st.caption(f"Holding the current fees fixed gives the same answer here, {fixed:.2f}¢.")
+            elif fixed >= 0:
+                st.caption(md(f"Holding the current fees fixed instead gives {fixed:.2f}¢. The rule's NO fee is {usd(order_fee(q, limit, rb))} at {limit:.2f}¢ but {usd(fb)} at your NO ask."))
     elif fixed < 0:
         st.write("Even a free NO contract cannot offset the YES purchase and fees when exactly one leg pays.")
     else:
