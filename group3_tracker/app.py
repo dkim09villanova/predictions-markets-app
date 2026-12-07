@@ -1,6 +1,6 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import streamlit as st
-from tracker import trade
+from tracker import break_even_no_ask_rule, order_fee, trade
 
 
 def usd(value):
@@ -10,25 +10,46 @@ def usd(value):
     return f"{sign}${abs(value):,.{digits}f}"
 
 
+def shown(value):
+    # Use the number exactly as the sidebar displays it (two decimals), not a longer typed value.
+    return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+RULE = "Fee rule: rate × contracts × P × (1 − P)"
+MANUAL = "Enter each order's total fee"
+MISMATCH = "Contracts may resolve differently"
+
 st.set_page_config(page_title="Probability and Payoff Tracker", layout="wide")
 st.title("Probability and Payoff Tracker")
 st.write("Buy YES on contract A and NO on contract B. Does a price gap survive fees, and which settlement decisions leave you covered?")
-st.caption("Illustrative quotes • Equal quantities • Each winning contract pays one dollar")
+st.caption("Equal quantities • Each winning contract pays one dollar • Default example (illustrative): Kalshi “Fed hikes on Oct 28”, prices from a DeFi Rate snapshot on Oct 21, 2026 (Group 3 deck, slide 8). One contract showed 12.5¢ YES and the other 13.0¢ YES, so 87¢ NO. These are displayed prices used as if they were asks; real asks were a little higher, and the event has since settled.")
 with st.sidebar:
     st.header("Trade inputs")
-    a = st.number_input("YES ask on A (¢ per contract)", 0.0, 100.0, 12.5, 0.1, format="%.2f")
-    b = st.number_input("NO ask on B (¢ per contract)", 0.0, 100.0, 87.0, 0.1, format="%.2f")
-    q = st.number_input("Contracts on each leg", 1, 1000000, 100)
-    fa = st.number_input("Total fee on YES order (USD)", 0.0, 1000000.0, 0.77, 0.01)
-    fb = st.number_input("Total fee on NO order (USD)", 0.0, 1000000.0, 0.80, 0.01)
-    st.caption("Fees apply once per order. Update them when changing trade size.")
-mode = st.radio("Settlement assumptions", ["Same decision on both contracts", "Venues may decide differently"], horizontal=True)
+    a = st.number_input("YES ask on A (¢ per contract)", 0.0, 100.0, 12.5, 0.1, format="%.2f", key="yes_ask")
+    b = st.number_input("NO ask on B (¢ per contract)", 0.0, 100.0, 87.0, 0.1, format="%.2f", key="no_ask")
+    q = st.number_input("Contracts on each leg", 1, 1000000, 100, key="contracts")
+    fee_mode = st.radio("Fees", [RULE, MANUAL], key="fee_mode")
+    if fee_mode == RULE:
+        ra = st.number_input("Fee rate on YES order (%)", 0.0, 100.0, 7.0, 0.5, format="%.2f", key="yes_rate")
+        rb = st.number_input("Fee rate on NO order (%)", 0.0, 100.0, 7.0, 0.5, format="%.2f", key="no_rate")
+        st.caption("Each order's fee = rate × contracts × P × (1 − P), with P the price in dollars, rounded up to the cent (deck slides 7–8). Kalshi taker: 7%. Polymarket politics: 4%. Fees are recomputed whenever a price or the quantity changes.")
+    else:
+        fa = st.number_input("Total fee on YES order (USD)", 0.0, 1000000.0, 0.77, 0.01, key="yes_fee")
+        fb = st.number_input("Total fee on NO order (USD)", 0.0, 1000000.0, 0.80, 0.01, key="no_fee")
+        st.caption("Fees apply once per order and stay fixed. Update them when you change a price or the trade size.")
+mode = st.radio("Settlement assumptions", ["Same decision on both contracts", MISMATCH], horizontal=True, key="settlement")
 try:
+    a, b = shown(a), shown(b)
+    if fee_mode == RULE:
+        ra, rb = shown(ra) / 100, shown(rb) / 100
+        fa, fb = order_fee(q, a, ra), order_fee(q, b, rb)
+    else:
+        fa, fb = shown(fa), shown(fb)
     order = trade(a,b,q,fa,fb)
 except ValueError as exc:
     st.error(str(exc))
     st.stop()
-rows = order.outcomes(mode == "Venues may decide differently")
+rows = order.outcomes(mode == MISMATCH)
 worst = min(r.profit for r in rows)
 cols = st.columns(3)
 cols[0].metric("YES on A · implied chance", f"{order.yes_price:.2%}")
@@ -39,6 +60,8 @@ st.subheader("What the pair costs")
 cols = st.columns(3)
 for col, label, val in zip(cols, ["At asking prices", "Order fees", "Total paid"], [order.purchase, order.fees, order.cost]):
     col.metric(label, usd(val))
+fee_source = f"fee rule at {ra:.2%} and {rb:.2%}" if fee_mode == RULE else "entered by you"
+st.text(f"Fees: YES order {usd(fa)} + NO order {usd(fb)} ({fee_source}).")
 if order.gross_gap >= 0:
     st.text(f"Maximum total fees to break even when one leg pays: {usd(order.gross_gap)}.")
 else:
@@ -56,12 +79,20 @@ elif worst == Decimal(0):
 else:
     st.warning("A loss is possible after fees under the selected settlement rules.")
 with st.expander("What NO ask would break even?"):
-    limit = order.break_even_no_ask
-    if limit < 0:
+    fixed = order.break_even_no_ask
+    if fee_mode == RULE:
+        limit = break_even_no_ask_rule(a, q, ra, rb)
+        if limit is None:
+            st.write("Even a free NO contract cannot offset the YES purchase and fees when exactly one leg pays.")
+        else:
+            st.write(f"With the YES ask held fixed and both fees recomputed by the fee rule at each price, the matched pair loses no money at any NO ask up to {limit:.2f}¢ (checked in 0.01¢ steps); one step higher, it loses money.")
+        if fixed >= 0:
+            st.caption(f"Holding the current fees fixed instead gives {fixed:.2f}¢. The two differ because the rule's NO fee grows as the NO price moves toward 50¢.")
+    elif fixed < 0:
         st.write("Even a free NO contract cannot offset the YES purchase and fees when exactly one leg pays.")
     else:
-        st.write(f"With the YES ask and total fees held fixed, the break-even NO ask is approximately {limit:.4f}¢. Below the exact threshold, the matched pair earns a profit; above it, the pair loses money.")
-    st.caption("This threshold assumes exactly one payout per pair. Venue disagreements can change the payout.")
+        st.write(f"With the YES ask and total fees held fixed, the break-even NO ask is approximately {fixed:.2f}¢. Below the exact threshold, the matched pair earns a profit; above it, the pair loses money.")
+    st.caption("This threshold assumes exactly one payout per pair. Contracts that resolve differently can change the payout.")
 with st.expander("Method and limits"):
-    st.write("Entry cost equals quantity × (YES ask + NO ask) / 100, plus both order fees. Net profit equals the winning payouts less entry cost. The spread is already reflected in the asks.")
-    st.write("Quotes and fees are illustrative inputs adapted from Group 3’s worked example. The tracker assumes fills at both asks, binary settlement and no interest, slippage, refunds or partial fills. It assigns no likelihood to venue disagreement.")
+    st.write("Entry cost equals quantity × (YES ask + NO ask) / 100, plus both order fees. Net profit equals the winning payouts less entry cost. If you enter real asks, the bid–ask spread is already included; the default example uses displayed snapshot prices, not executable asks, so it understates the true cost.")
+    st.write("Fees follow the deck's taker rule by default (venues may round per fill, so real charges can differ by fractions of a cent), or you can enter each order's total fee. The tracker assumes fills at both asks, binary settlement and no interest, slippage, refunds or partial fills. Real venues quote between 1¢ and 99¢; 0¢ and 100¢ are allowed as limiting cases. It assigns no likelihood to the contracts resolving differently.")

@@ -8,7 +8,12 @@ and current. When an agent makes the same mistake twice, add a rule here.
 - Teams have 3-5 students. Each member needs at least one own-account commit visible on GitHub.
 - Read RUBRIC.md for assessment criteria. Do not alter it to improve a score.
 - MSF 8615 Derivatives (Villanova) student team project, built with Streamlit.
-- App: [one sentence: what question does the app help a user answer?]
+- App: Group 3's Probability and Payoff Tracker. What probabilities do event prices imply, does
+  a YES/NO price gap survive fees, and does at least one position pay under every allowed
+  settlement decision?
+- The team's app lives in `group3_tracker/` (`tracker.py` formulas, `app.py` page, `tests/`,
+  `verification.xlsx`). Run its tests from that folder (`cd group3_tracker`, then
+  `python -m pytest -q`; expect 15 or more). Leave the root starter files unchanged.
 - Users: classmates and recruiters. Explain every result in plain English on screen.
 
 ## Structure
