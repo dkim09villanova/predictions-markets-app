@@ -1,5 +1,12 @@
 from decimal import Decimal, ROUND_HALF_UP
+import importlib
 import streamlit as st
+import tracker
+
+# Streamlit Community Cloud keeps imported modules between reruns, so after a push the page could
+# run the new app.py with the old tracker.py (an ImportError on December 7). Reloading reads the
+# current tracker.py on every run.
+importlib.reload(tracker)
 from tracker import break_even_no_ask_rule, order_fee, trade
 
 
